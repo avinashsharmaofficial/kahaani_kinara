@@ -1,0 +1,25 @@
+ADDING THINGS (no code changes)
+
+PICTURES
+  Open the "images" folder on GitHub > Add file > Upload files.
+  Name them im1.jpg, im2.jpg, im3.jpg ...  (jpg, png, webp or gif)
+  They play in number order, 3 seconds each. Tall phone-shaped pictures look best.
+  Keep each one under about 500 KB so it loads quickly.
+
+WRITING
+  Open the "writing" folder > Add file > Create new file.
+  File name: hindi_3.txt, english_3.txt, quote_3.txt or other_2.txt
+  Use this pattern (keep the empty line before your writing):
+
+Title: Your heading
+By: Writer's name
+Category: Love
+Date: 2027-01-02
+Likes: 0
+
+Your poem, quote or story starts here.
+
+  Category is one of: Love, Sad, Friendship, Life, Motivation.
+  "Likes" is the starting number. Visitors' likes are added to it.
+
+Press "Commit changes", wait 1 to 2 minutes, then refresh the site.

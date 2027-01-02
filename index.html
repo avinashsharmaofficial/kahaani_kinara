@@ -72,12 +72,15 @@ header nav{width:100%;justify-content:center}
 .cut{white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips a{border:1px solid #ccc;padding:4px 14px}.chips a.on{background:#0170b9;color:#fff}
-.stage{display:flex;width:150%;margin-left:-25%;align-items:center}
-#walls{overflow:hidden;margin-bottom:28px}
-.slide{flex:0 0 33.333%;padding:0 6px;display:flex;justify-content:center}
-.slide img{display:block;max-width:100%;max-height:440px;width:auto;height:auto;cursor:pointer}
-.bar{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px}
+#walls{margin-bottom:28px}
+#reel{position:relative;overflow:hidden;width:min(100%,400px);height:min(72vh,640px);margin:0 auto;background:#111;border-radius:14px;touch-action:pan-x}
+.shot{position:absolute;inset:0}
+.shot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.shot img.back{object-fit:cover;filter:blur(22px) brightness(.6);transform:scale(1.15)}
+.bar{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:12px;gap:10px}
 .bar .btn{padding:6px 16px}
+.like{display:inline-block;margin:14px 0 0 16px;border:1px solid #ddd;background:#fff;color:#888;border-radius:20px;padding:3px 14px;font:inherit;cursor:pointer}
+.like.on{color:#e0115f;border-color:#e0115f}
 </style>
 </head>
 <body>
@@ -109,14 +112,19 @@ const CONFIG = {
   WHATSAPP: "https://whatsapp.com/channel/0029VbAGV5tJf05dUlELvZ3L",
   PORTFOLIO: "https://avinashsharmaofficial.github.io/",
   LINKEDIN: "https://www.linkedin.com/in/avinash-sharma-289844293/",
-  EMAIL: "avinashsharma.official3@gmail.com"
+  EMAIL: "avinashsharma.official3@gmail.com",
+  REPO: "avinashsharmaofficial/kahaani_kinara",   // the GitHub repository this page reads its folders from
+  // OPTIONAL, for likes that everyone can see (run likes-setup.sql in Supabase first).
+  // Left empty, a like is only remembered on the visitor's own device.
+  SUPABASE_URL: "",
+  SUPABASE_KEY: ""        // publishable / anon key only, never the secret key
 };
 
-/* ═══════════ 2. YOUR WALLPAPERS: add as many as you like ═══════════
-   Put the picture files next to this page, then list them:
-   const WALLPAPERS = ["sunset.jpg", "rain.png", "us.jpg"];
-   While the list is empty, plain placeholders are shown. */
-const WALLPAPERS = [];
+/* ═══════════ 2. NOTHING TO EDIT FOR NEW UPLOADS ═══════════
+   Pictures: put them in the "images" folder, named im1, im2, im3 ...
+   Writing : put .txt files in the "writing" folder, named hindi_1.txt, english_1.txt, quote_1.txt, other_1.txt ...
+   The page finds them by itself. See HOW-TO-ADD.txt. */
+const SECONDS_PER_WALLPAPER = 3;
 
 /* Audio and video, for later: {type:"audio", title:"My poem", src:"poem.mp3"} */
 const MEDIA = [];
@@ -127,7 +135,7 @@ const MEDIA = [];
 const CRITERIA = ["Love","Sad","Friendship","Life","Motivation"];
 const CATS = {hindi:"Hindi Poems",english:"English Poems",quotes:"Quotes",other:"Other"};
 const P = (cat,sub,title,body,date="2027-01-01") => ({cat,sub,title,body,date});
-const POSTS = [
+let POSTS = [          // samples, shown only while the "writing" folder is empty
  P("hindi","Love","Khamoshi","Tum bole nahi, maine poocha nahi,\nphir bhi baat poori ho gayi.\nEk nazar ka hisaab rakha tha,\numr saari usi mein kho gayi."),
  P("english","Love","Two cups","I set out two cups by habit,\nand one day you were there\nto hold the second."),
  P("quotes","Love","Small things","Love is remembering how someone takes their tea."),
@@ -153,11 +161,40 @@ const PER_PAGE = 6;
 /* ═══════════ 4. HELPERS ═══════════ */
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-POSTS.forEach((p,i)=>p.id=i);
+const sampleNo = {};
+POSTS.forEach(p => { sampleNo[p.cat] = (sampleNo[p.cat]||0)+1; p.id = "sample-" + p.cat + "-" + sampleNo[p.cat]; p.by = "Kahaani Kinara"; p.likes = 0; });
 const label = p => CATS[p.cat] + (p.sub ? " · " + p.sub : "");
+/* ── likes ── */
+let liked = new Set(), shared = {};
+try { liked = new Set(JSON.parse(localStorage.getItem("kk-liked")) || []); } catch(e) {}
+const online = () => Boolean(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_KEY);
+const api = (path, options={}) => fetch(CONFIG.SUPABASE_URL.replace(/\/$/,"") + "/rest/v1/" + path,
+  {...options, headers:{apikey:CONFIG.SUPABASE_KEY, "Content-Type":"application/json"}})
+  .then(r => { if(!r.ok) throw new Error(r.status); return r.json(); });
+const likeCount = p => p.likes + (online() ? (shared[p.id] || 0) : (liked.has(p.id) ? 1 : 0));
+const heart = p => `<button class="like${liked.has(p.id)?" on":""}" data-like="${esc(p.id)}" aria-pressed="${liked.has(p.id)}" aria-label="Like">♥ <b>${likeCount(p)}</b></button>`;
+function paintLikes(){
+  document.querySelectorAll("[data-like]").forEach(b => {
+    const p = POSTS.find(x => x.id === b.dataset.like); if(!p) return;
+    b.classList.toggle("on", liked.has(p.id)); b.setAttribute("aria-pressed", liked.has(p.id));
+    b.querySelector("b").textContent = likeCount(p);
+  });
+}
+document.addEventListener("click", async e => {
+  const button = e.target.closest("[data-like]"); if(!button) return;
+  const id = button.dataset.like, had = liked.has(id);
+  if(online() && had) return;                       // a shared like is counted once
+  had ? liked.delete(id) : liked.add(id);
+  try { localStorage.setItem("kk-liked", JSON.stringify([...liked])); } catch(err) {}
+  paintLikes();
+  if(online()) try { shared[id] = await api("rpc/kk_like", {method:"POST", body:JSON.stringify({story_id:id})}); paintLikes(); }
+               catch(err) { liked.delete(id); paintLikes(); }
+});
+
 const card = p => `<article class="card"><div class="in"><div class="meta"><span>${esc(label(p))}</span></div>
   <h3><a href="#/post/${p.id}">${esc(p.title)}</a></h3>
-  <p class="cut">${esc(p.body)}</p><a class="more" href="#/post/${p.id}">Read More</a></div></article>`;
+  <div class="meta"><span>Written by ${esc(p.by)}</span><span>${esc(p.date)}</span></div>
+  <p class="cut">${esc(p.body)}</p><a class="more" href="#/post/${p.id}">Read More</a>${heart(p)}</div></article>`;
 
 function listing(title, list, base, page){
   const pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
@@ -167,28 +204,67 @@ function listing(title, list, base, page){
   ${pages>1 ? `<nav class="pager">${page>1?`<a href="${base}/${page-1}">« Prev</a>`:""}${nums}${page<pages?`<a href="${base}/${page+1}">Next »</a>`:""}</nav>` : ""}`;
 }
 
-/* ═══════════ 5. WALLPAPERS ═══════════ */
+/* ═══════════ 5. WALLPAPER REEL: slides from bottom to top ═══════════ */
 function placeholder(n){
   const [a,b] = [["#6d2e46","#d98f89"],["#1f3a5f","#78a6c8"],["#3f5e4b","#c9b458"]][n];
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="1200" height="800" fill="url(#g)"/><text x="600" y="420" text-anchor="middle" font-family="Georgia" font-size="64" fill="#fff">Your wallpaper ${n+1}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1600"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="900" height="1600" fill="url(#g)"/><text x="450" y="820" text-anchor="middle" font-family="Georgia" font-size="60" fill="#fff">Your wallpaper ${n+1}</text></svg>`;
   return {src:"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg), name:`wallpaper-${n+1}.svg`};
 }
-const walls = WALLPAPERS.length ? WALLPAPERS.map(f=>({src:f, name:f.split("/").pop()})) : [0,1,2].map(placeholder);
-let at = 0, picked = false;
+let walls = [0,1,2].map(placeholder);
+let at = 0, timer = null, paused = false, busy = false;
+const wrap = i => (i % walls.length + walls.length) % walls.length;
+
+function slide(i){
+  const w = walls[i], box = document.createElement("div"), back = document.createElement("img"), front = document.createElement("img");
+  box.className = "shot";
+  back.src = front.src = w.src;                 // blurred copy fills the sides of wide pictures
+  back.className = "back"; back.alt = ""; front.alt = "Wallpaper " + (i+1);
+  box.append(back, front);
+  return box;
+}
+function labelReel(){
+  $("#count").textContent = `${at+1} / ${walls.length}`;
+  $("#save").href = walls[at].src; $("#save").download = walls[at].name;
+  $("#pause").textContent = paused ? "▶ Play" : "❚❚ Pause";
+}
+function move(step){                            // 1 = next (comes from below), -1 = previous
+  const reel = $("#reel");
+  if(!reel || busy || walls.length < 2) return;
+  busy = true;
+  const old = reel.querySelector(".shot");
+  at = wrap(at + step);
+  const next = slide(at);
+  reel.append(next);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const time = {duration: calm ? 1 : 700, easing:"cubic-bezier(.22,.8,.28,1)", fill:"forwards"};
+  old.animate([{transform:"translateY(0)"},{transform:`translateY(${-100*step}%)`}], time);
+  next.animate([{transform:`translateY(${100*step}%)`},{transform:"translateY(0)"}], time)
+      .onfinish = () => { old.remove(); busy = false; };
+  labelReel();
+  new Image().src = walls[wrap(at+1)].src;      // load the next one early, so it arrives smoothly
+}
+function play(){
+  clearInterval(timer);
+  if(!paused) timer = setInterval(() => {
+    if(!$("#reel")){ clearInterval(timer); return; }
+    if(!document.hidden) move(1);
+  }, SECONDS_PER_WALLPAPER * 1000);
+}
 function carousel(){
   const el = $("#walls"); if(!el) return;
-  const n = walls.length, get = i => walls[(i%n+n)%n];
-  el.innerHTML = `<div class="stage">${[-1,0,1].map(d=>`<div class="slide"><img src="${esc(get(at+d).src)}" alt="Wallpaper" data-move="${d}"></div>`).join("")}</div>
-  <div class="bar"><span><button class="btn" data-move="-1" aria-label="Previous">‹</button> ${(at%n+n)%n+1} / ${n} <button class="btn" data-move="1" aria-label="Next">›</button></span>
-  <a class="btn dl" style="visibility:${picked?"visible":"hidden"}" href="${esc(get(at).src)}" download="${esc(get(at).name)}">Download</a></div>`;
-  let x = null;
-  el.firstChild.ontouchstart = e => x = e.touches[0].clientX;
-  el.firstChild.ontouchend = e => { const d = e.changedTouches[0].clientX - x; if(Math.abs(d)>50){ at += d<0?1:-1; picked=false; carousel(); } };
+  at = wrap(at); busy = false;
+  el.innerHTML = `<div id="reel" title="Swipe up or down"></div>
+  <div class="bar"><button class="btn" id="prev" aria-label="Previous wallpaper">▲</button><button class="btn" id="pause"></button>
+  <button class="btn" id="next" aria-label="Next wallpaper">▼</button><span id="count"></span><a class="btn" id="save">Download</a></div>`;
+  $("#reel").append(slide(at));
+  $("#prev").onclick = () => { move(-1); play(); };
+  $("#next").onclick = () => { move(1); play(); };
+  $("#pause").onclick = () => { paused = !paused; labelReel(); play(); };
+  let y = null;
+  $("#reel").ontouchstart = e => y = e.touches[0].clientY;
+  $("#reel").ontouchend = e => { const d = e.changedTouches[0].clientY - y; if(Math.abs(d) > 40){ move(d < 0 ? 1 : -1); play(); } };
+  labelReel(); play();
 }
-document.addEventListener("click", e=>{
-  const m = e.target.dataset.move; if(m===undefined) return;
-  picked = m==="0"; at += +m; carousel();
-});
 
 /* ═══════════ 6. SEARCH: looks at everything ═══════════ */
 const words = p => [p.title, p.body, CATS[p.cat], p.sub,
@@ -199,7 +275,7 @@ const match = (text, q) => q.toLowerCase().split(/\s+/).filter(Boolean).every(w=
 
 /* ═══════════ 7. PAGES ═══════════ */
 const TEXT = {
-  privacy:["Privacy Policy",`This site has no database. Writing you send reaches us by email, and we may publish it with your pen name. Do not include private details. This page loads a font from Google Fonts. To remove something you sent, write to <a href="mailto:${CONFIG.EMAIL}">${CONFIG.EMAIL}</a>.`],
+  privacy:["Privacy Policy",`A like is remembered in your browser, and counted in our database if shared likes are switched on. The list of uploaded files is read from GitHub. Writing you send reaches us by email, and we may publish it with your pen name. Do not include private details. This page loads a font from Google Fonts. To remove something you sent, write to <a href="mailto:${CONFIG.EMAIL}">${CONFIG.EMAIL}</a>.`],
   terms:["Terms and Conditions","Send only your own writing and change real names. No abuse, hate or adult content. We may edit or remove anything sent to us."],
   removal:["Content Removal",`To ask for something to be removed, write to <a href="mailto:${CONFIG.EMAIL}">${CONFIG.EMAIL}</a> with its title and your reason.`]
 };
@@ -235,7 +311,7 @@ function route(){
   const [page="", a="", b="", c=""] = location.hash.replace(/^#\/?/,"").split("/").map(decodeURIComponent);
   if(page==="c" && CATS[a]) category(a, CRITERIA.includes(b)?b:"", +c);
   else if(page==="search") searchPage(a, +b);
-  else if(page==="post" && POSTS[a]){ const p = POSTS[a]; $("#main").innerHTML = `<div class="page"><h1>${esc(p.title)}</h1><div class="meta">${esc(label(p))} · ${p.date}</div><div class="poem">${esc(p.body)}</div><a href="#/c/${p.cat}">More ${CATS[p.cat]}</a></div>`; }
+  else if(page==="post" && POSTS.some(x=>x.id===a)){ const p = POSTS.find(x=>x.id===a); $("#main").innerHTML = `<div class="page"><h1>${esc(p.title)}</h1><div class="meta"><span>${esc(label(p))}</span><span>Written by ${esc(p.by)}</span><span>${esc(p.date)}</span></div><div class="poem">${esc(p.body)}</div><p>${heart(p)}</p><a href="#/c/${p.cat}">More ${CATS[p.cat]}</a></div>`; }
   else if(page==="media") mediaPage();
   else if(page==="submit") submitPage();
   else if(page==="contact"){ $("#main").innerHTML = `<div class="page"><h1>Contact</h1><p>Write to <a href="mailto:${CONFIG.EMAIL}">${CONFIG.EMAIL}</a>.</p><h2>Stay connected</h2><div class="links" data-links></div></div>`; links(); }
@@ -252,7 +328,59 @@ function links(){
   document.querySelectorAll("[data-links]").forEach(el=>el.innerHTML=list);
 }
 $("#search").onsubmit = e => { e.preventDefault(); const q = e.target.q.value.trim(); location.hash = q ? "#/search/"+encodeURIComponent(q) : "#/"; };
-window.addEventListener("hashchange", ()=>{ picked=false; route(); scrollTo(0,0); });
+window.addEventListener("hashchange", ()=>{ route(); scrollTo(0,0); });
+
+/* ═══════════ 9. READ THE FOLDERS ON GITHUB ═══════════ */
+const ticker = () => $("#ticker").innerHTML = `💘 Discover: <a href="#/post/${esc(POSTS[0].id)}">${esc(POSTS[0].title)}</a>`;
+const natural = (a,b) => a.localeCompare(b, undefined, {numeric:true});
+const address = path => path.split("/").map(encodeURIComponent).join("/");
+
+async function listFiles(){
+  let saved = null; try { saved = JSON.parse(localStorage.getItem("kk-files")); } catch(e) {}
+  for(const branch of ["main","master"]){
+    try {
+      const reply = await fetch(`https://api.github.com/repos/${CONFIG.REPO}/git/trees/${branch}?recursive=1`, {cache:"no-cache"});
+      if(!reply.ok) continue;
+      const files = (await reply.json()).tree.filter(f => f.type==="blob").map(f => ({path:f.path, v:f.sha.slice(0,8)}));
+      try { localStorage.setItem("kk-files", JSON.stringify(files)); } catch(e) {}
+      return files;
+    } catch(e) {}
+  }
+  return saved || [];                 // GitHub busy: use the list from the last visit
+}
+
+// first lines "Title:", "By:", "Category:", "Date:", "Likes:", then an empty line, then the writing
+function readPost(name, text){
+  const lines = text.replace(/^\uFEFF/,"").replace(/\r/g,"").split("\n"), info = {};
+  let i = 0, found;
+  while(i < lines.length && (found = lines[i].match(/^\s*(title|by|written by|category|date|likes)\s*:\s*(.*)$/i))){
+    info[found[1].toLowerCase().replace("written by","by")] = found[2].trim(); i++;
+  }
+  const kind = name.split(/[_\- ]/)[0].toLowerCase();
+  const cat = {hindi:"hindi", english:"english", quote:"quotes", quotes:"quotes"}[kind] || "other";
+  const sub = CRITERIA.find(c => c.toLowerCase() === (info.category||"").toLowerCase()) || "";
+  return {id:name, cat, sub, title:info.title || name.replace(/_/g," "), by:info.by || "Anonymous",
+          date:info.date || "", likes:parseInt(info.likes) || 0, body:lines.slice(i).join("\n").trim()};
+}
+
+async function loadFolders(){
+  const files = await listFiles();
+  const pictures = files.filter(f => /^images\/[^/]+\.(jpe?g|png|webp|gif|avif)$/i.test(f.path)).sort((a,b) => natural(a.path,b.path));
+  if(pictures.length){ walls = pictures.map(f => ({src:address(f.path)+"?v="+f.v, name:f.path.split("/").pop()})); at = 0; }
+
+  const texts = files.filter(f => /^writing\/[^/]+\.txt$/i.test(f.path));
+  const posts = (await Promise.all(texts.map(async f => {
+    try {
+      const reply = await fetch(address(f.path)+"?v="+f.v);
+      if(!reply.ok) return null;              // just uploaded: GitHub Pages needs a minute or two
+      return readPost(f.path.split("/").pop().replace(/\.txt$/i,""), await reply.text());
+    } catch(e) { return null; }
+  }))).filter(p => p && p.body);
+  if(posts.length) POSTS = posts.sort((a,b) => b.date.localeCompare(a.date) || natural(b.id,a.id));
+
+  if(online()) try { for(const row of await api("kk_likes?select=story,likes")) shared[row.story] = row.likes; } catch(e) {}
+  if(pictures.length || posts.length || online()){ ticker(); route(); }
+}
 
 (function start(){
   const menu = (cat) => `<div class="menu"><a href="#/c/${cat}">${CATS[cat]} ▾</a><div class="drop">${CRITERIA.map(c=>`<a href="#/c/${cat}/${c}">${c}</a>`).join("")}</div></div>`;
@@ -260,9 +388,9 @@ window.addEventListener("hashchange", ()=>{ picked=false; route(); scrollTo(0,0)
     ["c/other|Other","media|Audio and Video","submit|Submit","contact|Contact"].map(x=>{const [h,t]=x.split("|"); return `<div class="menu"><a href="#/${h}">${t}</a></div>`;}).join("");
   $("#cats").innerHTML = Object.entries(CATS).map(([k,v])=>`<li><a href="#/c/${k}">${v}</a></li>`).join("") + '<li><a href="#/media">Audio and Video</a></li>';
   $("#year").textContent = new Date().getFullYear();
-  $("#ticker").innerHTML = `💘 Discover: <a href="#/post/0">${esc(POSTS[0].title)}</a>`;
+  ticker();
   $("#wa").href = CONFIG.WHATSAPP;
-  links(); route();
+  links(); route(); loadFolders();
 })();
 </script>
 </body>
